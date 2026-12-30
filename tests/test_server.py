@@ -148,3 +148,50 @@ async def test_staging_boundaries(monkeypatch, authed_headers):
             assert response.status_code == status
         response = await client.post("/mcp", headers=authed_headers, content=b"x" * 65537)
         assert response.status_code == 413
+
+
+@pytest.mark.anyio
+async def test_client_windows(monkeypatch):
+    import hashlib
+    import server
+
+    second = secrets.token_urlsafe(32)
+    monkeypatch.setenv("MCP_API_TOKEN", TOKEN)
+    monkeypatch.setenv("MCP_CLIENT_SHA256", hashlib.sha256(second.encode()).hexdigest())
+    monkeypatch.delenv("RENDER_EXTERNAL_HOSTNAME", raising=False)
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setattr(server, "LIMIT", 1)
+    app = create_app()
+    async with LifespanManager(app), AsyncClient(
+        transport=ASGITransport(app=app), base_url=BASE_URL
+    ) as client:
+        async def send(token):
+            return await client.post("/mcp", json=INIT_BODY, headers={
+                **MCP_HEADERS, "Authorization": f"Bearer {token}",
+                "X-Forwarded-For": "192.0.2.1",
+            })
+        assert (await send(TOKEN)).status_code == 200
+        blocked = await send(TOKEN)
+        assert blocked.status_code == 429
+        assert 1 <= int(blocked.headers["retry-after"]) <= 60
+        assert (await send(second)).status_code == 200
+        assert (await client.get("/health")).status_code == 200
+        monkeypatch.setattr(server, "WINDOW", 0)
+        assert (await send(TOKEN)).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_read_only_tools(managed_app, authed_headers):
+    async with AsyncClient(transport=ASGITransport(app=managed_app), base_url=BASE_URL) as client:
+        async def rpc(method, params):
+            response = await client.post("/mcp", headers=authed_headers, json={
+                "jsonrpc": "2.0", "method": method, "id": 2, "params": params,
+            })
+            return parse_sse_data(response.text)["result"]
+        tools = {t["name"]: t for t in (await rpc("tools/list", {}))["tools"]}
+        for name, key in [("get_service_status", "uptime_seconds"),
+                          ("get_release_info", "mcp_sdk"), ("get_request_metrics", "admitted")]:
+            assert tools[name]["annotations"]["readOnlyHint"]
+            reply = await rpc("tools/call", {"name": name, "arguments": {}})
+            assert key in json.loads(reply["content"][0]["text"])
+            assert TOKEN not in str(reply)
