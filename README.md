@@ -157,3 +157,32 @@ CLAUDE.md              Pointer to AGENTS.md for Claude Code
 - [MCP specification](https://spec.modelcontextprotocol.io/)
 - [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
 - [Render Blueprints](https://render.com/docs/infrastructure-as-code)
+
+## Staging observer
+
+Use the saved OpenAI agent from a separate client environment. Keep the OpenAI
+key off the Render service. Set OPENAI_API_KEY in the caller environment or
+in a private, mode 0600 .env.local. Set STAGING_AGENT_ID and STAGING_VAULT_ID
+in the environment or in .env.agent. Both files are ignored by Git.
+
+```sh
+python -m venv .venv-agent
+.venv-agent/bin/python -m pip install --require-hashes --only-binary=:all: -r requirements-agent.txt
+.venv-agent/bin/python staging_agent.py
+```
+
+The default report uses get_service_status, get_release_info and
+get_request_metrics. These are process observations, not production checks.
+The saved agent has no sandbox and only these three tools. The vault binds a
+dedicated bearer credential to the staging /mcp URL. Use --create only to
+create a separate saved agent. It does not provision another vault.
+
+Each authenticated client gets 60 HTTP requests in a rolling 60 seconds.
+A 429 response includes Retry-After in seconds. The existing MCP_API_TOKEN
+remains valid. For additional clients, provision independent, random
+credentials (at least 32 random bytes each) in a trusted secret manager.
+MCP_CLIENT_SHA256 accepts comma-separated lowercase SHA-256 hex digests of
+the exact ASCII tokens. Remove a digest and redeploy to revoke access.
+Clients sharing a token share a quota. Counters and quotas reset on restart
+and are local to one worker. Use a shared rate limiter before scaling out.
+Health checks bypass quotas. Unauthenticated traffic needs edge protection.
