@@ -16,9 +16,10 @@ A minimal [Model Context Protocol](https://modelcontextprotocol.io/) server temp
 ## Getting started locally
 
 ```bash
-git clone https://github.com/render-examples/mcp-server-python.git
-cd mcp-server-python
+git clone https://github.com/imatthewtanner/mcp-server-python-my9fjqgf.git
+cd mcp-server-python-my9fjqgf
 pip install -r requirements.txt
+export MCP_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 python server.py
 ```
 
@@ -27,8 +28,8 @@ The server starts on `http://localhost:10000`. The MCP endpoint is at `/mcp`.
 ## Running tests
 
 ```bash
-pip install -r requirements.txt
-pytest
+pip install -r requirements-test.txt
+python -m pytest
 ```
 
 ## Authentication
@@ -43,7 +44,12 @@ Clients must include the token in the `Authorization` header:
 Authorization: Bearer YOUR_TOKEN
 ```
 
-When `MCP_API_TOKEN` is not set (e.g., during local development), authentication is disabled and all requests are allowed through.
+A random bearer token of at least 32 characters is required on every startup.
+Only GET and HEAD on `/health` are public. Local runs bind to loopback.
+On Render, the server accepts its external hostname and same-origin requests
+or non-browser clients that omit Origin. MCP payloads are limited to 64 KiB.
+Access logging is disabled to avoid logging query strings. The process
+limits simultaneous connections to 64. This is not a per-client rate limit.
 
 ### Managing your token
 

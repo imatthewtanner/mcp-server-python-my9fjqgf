@@ -1,15 +1,12 @@
-import os
+import secrets
 import json
 import pytest
 from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 
-os.environ["MCP_API_TOKEN"] = "test-token"
+from server import create_app
 
-import server as server_module  # noqa: E402
-from server import create_app, BearerAuthMiddleware  # noqa: E402
-
-TOKEN = "test-token"
+TOKEN = secrets.token_urlsafe(32)
 BASE_URL = "http://localhost"
 MCP_HEADERS = {
     "Content-Type": "application/json",
@@ -38,7 +35,11 @@ def parse_sse_data(text: str) -> dict:
 @pytest.fixture(scope="module")
 async def managed_app():
     """Single app with lifespan for the entire test module."""
-    app = create_app()
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("MCP_API_TOKEN", TOKEN)
+        env.delenv("RENDER", raising=False)
+        env.delenv("RENDER_EXTERNAL_HOSTNAME", raising=False)
+        app = create_app()
     async with LifespanManager(app):
         yield app
 
@@ -89,32 +90,14 @@ async def test_mcp_correct_token(managed_app, authed_headers):
     assert data["result"]["serverInfo"]["name"] == "my-mcp-server"
 
 
-@pytest.mark.anyio
-async def test_mcp_open_when_no_token_set():
-    """Verify auth middleware passes requests through when MCP_API_TOKEN is unset."""
-    from starlette.applications import Starlette
-    from starlette.routing import Route
-    from starlette.responses import JSONResponse
-
-    async def ok(request):
-        return JSONResponse({"passed": True})
-
-    # When MCP_API_TOKEN is None, create_app() skips the middleware entirely.
-    # Simulate that by building a bare app (no BearerAuthMiddleware).
-    saved = server_module.MCP_API_TOKEN
-    try:
-        server_module.MCP_API_TOKEN = None
-        bare_app = Starlette(routes=[Route("/mcp", ok, methods=["POST"])])
-        # Verify create_app logic: middleware is NOT added when token is unset
-        assert server_module.MCP_API_TOKEN is None
-        async with AsyncClient(
-            transport=ASGITransport(app=bare_app), base_url=BASE_URL
-        ) as client:
-            resp = await client.post("/mcp", headers=MCP_HEADERS, json=INIT_BODY)
-        assert resp.status_code == 200
-        assert resp.json() == {"passed": True}
-    finally:
-        server_module.MCP_API_TOKEN = saved
+@pytest.mark.parametrize("token", [None, "", " ", "weak", " " * 44])
+def test_invalid_config(monkeypatch, token):
+    if token is None:
+        monkeypatch.delenv("MCP_API_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("MCP_API_TOKEN", token)
+    with pytest.raises(RuntimeError, match="MCP_API_TOKEN"):
+        create_app()
 
 
 @pytest.mark.anyio
@@ -139,3 +122,29 @@ async def test_tool_call(managed_app, authed_headers):
         assert resp.status_code == 200
         data = parse_sse_data(resp.text)
         assert data["result"]["content"][0]["text"] == "Hello, World!"
+
+
+@pytest.mark.anyio
+async def test_staging_boundaries(monkeypatch, authed_headers):
+    host = "staging.example.com"
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", host)
+    monkeypatch.setenv("MCP_API_TOKEN", TOKEN)
+    app = create_app()
+    async with LifespanManager(app), AsyncClient(
+        transport=ASGITransport(app=app), base_url=f"https://{host}"
+    ) as client:
+        assert (await client.get("/health")).status_code == 200
+        assert (await client.post("/health")).status_code == 401
+        assert (await client.get("/mcp")).headers["www-authenticate"] == "Bearer"
+        duplicates = [("authorization", f"Bearer {TOKEN}")] * 2
+        assert (await client.post("/mcp", headers=duplicates)).status_code == 401
+        for extra, status in [
+            ({}, 200),
+            ({"origin": "https://untrusted.example"}, 403),
+            ({"host": "untrusted.example"}, 421),
+        ]:
+            response = await client.post("/mcp", headers=authed_headers | extra, json=INIT_BODY)
+            assert response.status_code == status
+        response = await client.post("/mcp", headers=authed_headers, content=b"x" * 65537)
+        assert response.status_code == 413

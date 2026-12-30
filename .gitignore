@@ -12,3 +12,7 @@ venv/
 env/
 .mypy_cache/
 .ruff_cache/
+
+.env.*
+!.env.example
+.pytest_cache/

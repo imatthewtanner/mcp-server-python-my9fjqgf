@@ -12,7 +12,7 @@ This is a remote MCP server built with the [MCP Python SDK](https://github.com/m
 
 The server uses bearer token auth controlled by the `MCP_API_TOKEN` environment variable. When set, all requests to `/mcp` must include `Authorization: Bearer <token>`. The `/health` endpoint is always unauthenticated.
 
-When `MCP_API_TOKEN` is not set, auth is disabled entirely — this is the default for local development. Do not remove the auth middleware from `server.py`.
+All environments require a random bearer token of at least 32 characters. Do not remove the auth middleware from `server.py`.
 
 ## Adding a tool
 
@@ -70,7 +70,7 @@ async def fetch_weather(city: str, units: str = "celsius") -> str:
 
 ## Adding dependencies
 
-Add new packages to `requirements.txt`, one per line:
+Pin runtime packages in `requirements.in` and test packages in `requirements-test.in`. Regenerate both locks with the uv commands in their headers. Example:
 
 ```
 httpx
