@@ -1,0 +1,22 @@
+# Exported from Render on 2026-12-30T01:10:01Z
+version: "1"
+projects:
+- name: Codespace-Django
+  environments:
+  - name: Staging
+    services:
+    - type: web
+      name: my-mcp-server
+      runtime: python
+      repo: https://github.com/imatthewtanner/mcp-server-python-my9fjqgf
+      plan: free
+      envVars:
+      - key: PORT
+        sync: false
+      - key: MCP_API_TOKEN
+        sync: false
+      region: oregon
+      buildCommand: pip install -r requirements.txt
+      startCommand: python server.py
+      healthCheckPath: /health
+      autoDeployTrigger: "off"
